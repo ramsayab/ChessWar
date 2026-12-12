@@ -23,6 +23,24 @@ Route::get('/', function () {
     return view('welcome');
 });
 
+Route::get('/download', function () {
+    $apkPath = base_path('../apk/ChessWar.apk');
+    abort_unless(is_file($apkPath), 404);
+
+    return view('download', [
+        'apkSize' => number_format(filesize($apkPath) / 1024 / 1024, 1),
+    ]);
+})->name('download');
+
+Route::get('/download/apk', function () {
+    $apkPath = base_path('../apk/ChessWar.apk');
+    abort_unless(is_file($apkPath), 404);
+
+    return response()->download($apkPath, 'ChessWar.apk', [
+        'Content-Type' => 'application/vnd.android.package-archive',
+    ]);
+})->name('download.apk');
+
 Route::get('/login', function () {
     return auth()->check() ? redirect('/dashboard') : app(AuthController::class)->showLogin();
 })->name('login');

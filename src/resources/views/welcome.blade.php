@@ -6,8 +6,8 @@
   <title>Chess War</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@300;400;500;600;700&family=Jost:wght@300;400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="{{ asset('css/style.css') }}">
-  <link rel="stylesheet" href="{{ asset('css/home.css') }}">
+  <link rel="stylesheet" href="{{ url('/css/style.css') }}">
+  <link rel="stylesheet" href="{{ url('/css/home.css') }}">
 </head>
 <body>
 
@@ -17,6 +17,7 @@
     <div class="nav-links">
       <a href="#mode">Mode</a>
       <a href="#powers">Powers</a>
+      <a href="{{ route('download') }}"><button class="btn-nav">Download</button></a>
       <a href="/login">Sign In</a>
       <a href="/register"><button class="btn-nav">Join Free</button></a>
     </div>

@@ -11,6 +11,7 @@ services:
       - XDEBUG=${XDEBUG:-false}
     volumes:
       - ./src:/var/www/html
+      - ./apk:/var/www/apk:ro
     depends_on:
       db:
         condition: service_healthy
