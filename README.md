@@ -214,6 +214,180 @@ https://chess_war.test
 
 ---
 
+## 🚀 Deploy ke Ubuntu Server dengan Cloudflare Tunnel
+
+Panduan ini menjalankan aplikasi dengan Docker Compose. Nginx di container hanya bind ke `127.0.0.1:80`; Cloudflare Tunnel meneruskan trafik ke sana. Tidak perlu membuka port publik 80/443 di router atau firewall, dan tidak perlu Nginx kedua di host.
+
+### 1. Siapkan host dan clone repository
+
+Pasang Git, Docker Engine, dan Docker Compose plugin (lihat [panduan resmi Docker untuk Ubuntu](https://docs.docker.com/engine/install/ubuntu/)), lalu pastikan Docker aktif:
+
+```bash
+sudo systemctl enable --now docker
+docker compose version
+```
+
+Pastikan akun deploy dapat menjalankan Docker. Keanggotaan grup `docker` setara akses root; jika tidak ingin memberikannya, jalankan perintah `docker compose` dengan `sudo`.
+
+Clone repository, misalnya ke `/opt/chesswar`:
+
+```bash
+sudo install -d -o "$USER" -g "$USER" /opt/chesswar
+git clone https://github.com/ramsayab/chess_war-2026.git /opt/chesswar
+cd /opt/chesswar
+```
+
+Jika repository private, gunakan SSH deploy key atau metode autentikasi Git yang aman; jangan menaruh token di URL clone.
+
+### 2. Buat environment production
+
+File `.env` di root hanya untuk Docker Compose. `src/.env` adalah environment Laravel. Keduanya tidak boleh di-commit.
+
+```bash
+cp .env.example .env
+cp src/.env.example src/.env
+chmod 600 .env src/.env
+openssl rand -base64 36
+openssl rand -base64 36
+```
+
+Gunakan hasil acak yang berbeda untuk `DB_ROOT_PASSWORD` dan `DB_PASSWORD` di `.env` root. Atur `DB_USERNAME` sesuai pilihan Anda. Lalu edit `src/.env` dan tetapkan sekurangnya:
+
+```dotenv
+APP_NAME="Chess War"
+APP_ENV=production
+APP_KEY=
+APP_DEBUG=false
+APP_URL=https://chesswar.my.id
+ASSET_URL=https://chesswar.my.id
+APP_TIMEZONE=Asia/Jakarta
+LOG_LEVEL=warning
+
+DB_CONNECTION=mariadb
+DB_HOST=db
+DB_PORT=3306
+DB_DATABASE=chesswar
+DB_USERNAME=chesswar_app
+DB_PASSWORD=GUNAKAN_NILAI_DB_PASSWORD_DARI_ENV_ROOT
+
+SESSION_DRIVER=database
+SESSION_ENCRYPT=true
+SESSION_SECURE_COOKIE=true
+CACHE_STORE=database
+QUEUE_CONNECTION=database
+MAIL_MAILER=log
+```
+
+`DB_DATABASE` harus sama dengan `PROJECT_NAME` pada `.env` root, dan kredensial database Laravel harus sama dengan `DB_USERNAME`/`DB_PASSWORD` di sana. `APP_KEY` akan dibuat sekali pada langkah berikutnya. Jangan mengganti key itu setelah aplikasi berisi data/session. Jangan biarkan `APP_DEBUG=true` atau nilai kredensial contoh dari `src/.env.example`.
+
+### 3. Inisialisasi aplikasi dan database
+
+Pastikan hostname `chesswar.my.id` sudah diarahkan ke tunnel di Cloudflare Zero Trust. Mulai hanya database dan PHP dahulu; Nginx belum dibuka ke tunnel:
+
+```bash
+docker compose config -q
+docker compose up -d --build db php
+docker compose ps
+docker compose exec php php artisan key:generate --force
+docker compose exec php php artisan migrate --force
+docker compose exec php php artisan shield:generate --all --panel=admin
+docker compose exec php php artisan db:seed --force
+docker compose exec php npm ci
+docker compose exec php npm run build
+docker compose exec php php artisan optimize
+```
+
+Seeder membuat akun demo yang password-nya diketahui (`admin@admin.com` / `admin123` dan `user@admin.com` / `password`). Sebelum membuka Nginx, ubah password admin melalui aplikasi atau `php artisan tinker`, atau ubah `UserSeeder` agar menggunakan akun/password milik Anda. Jangan gunakan akun demo di situs publik.
+
+Contoh mengganti password admin sebelum Nginx dijalankan:
+
+```bash
+docker compose exec php php artisan tinker
+```
+
+Di prompt Tinker, jalankan:
+
+```php
+$user = App\Models\User::where('email', 'admin@admin.com')->firstOrFail();
+$user->password = Illuminate\Support\Facades\Hash::make('GANTI-DENGAN-PASSWORD-PANJANG');
+$user->save();
+```
+
+Sekarang mulai Nginx dan uji origin lokal:
+
+```bash
+docker compose up -d nginx
+curl -I http://127.0.0.1/up
+```
+
+### 4. Arahkan Cloudflare Tunnel
+
+Untuk hostname situs, konfigurasi ingress cloudflared harus menggunakan service berikut dan tetap diakhiri catch-all:
+
+```yaml
+ingress:
+  - hostname: chesswar.my.id
+    service: http://localhost:80
+  - service: http_status:404
+```
+
+Gabungkan aturan ini dengan ingress lain yang sudah ada, jangan menimpa hostname lain. Restart service setelah mengubah konfigurasi:
+
+```bash
+sudo systemctl restart cloudflared
+sudo systemctl status cloudflared
+```
+
+Origin memakai HTTP lokal; HTTPS berakhir di Cloudflare. Aplikasi sudah mempercayai forwarded headers dari proxy Laravel, dan `APP_URL` harus tetap memakai `https://chesswar.my.id`.
+
+### 5. Aktifkan otomatis setelah reboot
+
+Docker Compose mengatur `restart: unless-stopped` untuk ketiga container. Pastikan Docker aktif saat boot:
+
+```bash
+sudo systemctl enable --now docker
+docker compose ps
+```
+
+Dengan Docker restart policy, container hidup kembali saat daemon/host reboot. Tidak perlu systemd unit aplikasi atau Nginx di host. Nginx aplikasi berjalan sebagai container dan hanya mendengarkan pada loopback port 80.
+
+### 6. Redeploy
+
+Sebelum perubahan database, buat backup. Jangan menjalankan `project:init` atau `migrate:fresh` pada database yang berisi data.
+
+```bash
+cd /opt/chesswar
+docker compose exec -T php php artisan down
+git pull --ff-only
+docker compose up -d --build
+docker compose exec -T php composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader
+docker compose exec -T php npm ci
+docker compose exec -T php npm run build
+docker compose exec -T php php artisan optimize:clear
+docker compose exec -T php php artisan migrate --force
+docker compose exec -T php php artisan optimize
+docker compose exec -T php php artisan up
+docker compose ps
+```
+
+Jika redeploy gagal, periksa `docker compose logs --tail=100 php nginx db`. Jangan menjalankan `docker compose down -v`; database tersimpan di `db/data`, sedangkan konfigurasi dan key Laravel ada di `src/.env`.
+
+### Environment dan secret
+
+**Wajib disetel:**
+
+| File | Variabel | Keterangan |
+| --- | --- | --- |
+| `.env` | `COMPOSE_PROJECT_NAME` | Prefix/nama container Compose |
+| `.env` | `PROJECT_NAME` | Nama database yang dibuat di MariaDB |
+| `.env` | `DB_ROOT_PASSWORD` | Password root database; rahasiakan |
+| `.env` | `DB_USERNAME`, `DB_PASSWORD` | User aplikasi MariaDB; password rahasiakan |
+| `src/.env` | `APP_ENV=production`, `APP_DEBUG=false`, `APP_URL` | Mode production dan URL publik HTTPS |
+| `src/.env` | `APP_KEY` | Secret enkripsi Laravel, dibuat sekali dengan `key:generate` |
+| `src/.env` | `DB_CONNECTION`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD` | Koneksi aplikasi ke service `db`; database/user/password harus cocok dengan root `.env` |
+
+**Opsional, hanya jika fitur terkait digunakan:** `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URL` untuk login Google (`https://chesswar.my.id/auth/google/callback`); `GEMINI_API_KEY` untuk fitur AI; `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM_ADDRESS` untuk SMTP; serta `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_BUCKET`, `AWS_DEFAULT_REGION` untuk storage S3. Nilai dummy/kosong dari template bukan kredensial production.
+
 ## 🧪 Panduan Pengujian (Testing)
 
 Project ini dilengkapi dengan pengujian otomatis menggunakan **Pest**. Untuk menjalankan seluruh suite pengujian, jalankan perintah berikut di dalam container PHP:
