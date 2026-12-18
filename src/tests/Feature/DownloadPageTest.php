@@ -3,7 +3,8 @@
 test('the landing page links to the Android download page', function () {
     $this->get('/')
         ->assertOk()
-        ->assertSee(route('download'));
+        ->assertSee(route('download'))
+        ->assertSee('Download APK Android');
 });
 
 test('the Android download page offers the APK file', function () {

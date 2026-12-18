@@ -44,6 +44,7 @@
         Setiap awal match kamu mendapat 4 kartu power tertutup. Pilih satu, lalu power itu langsung aktif di game yang kamu mainkan.
       </p>
       <div class="hero-btns animate animate-4">
+        <a class="hero-download" href="{{ route('download') }}">Download APK Android</a>
         <a href="/register"><button class="btn-primary">Start Draft</button></a>
         <a href="#powers"><button class="btn-ghost">See Powers</button></a>
       </div>
